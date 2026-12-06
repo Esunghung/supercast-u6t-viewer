@@ -34,8 +34,9 @@ final class CaptureEngine: @unchecked Sendable {
         /// Streaming started.
         var streaming: () -> Void = {}
         /// One complete YUY2 frame, `width*2` bytes per line. Called on the drain thread;
-        /// the buffer is only valid during the call.
-        var video: (UnsafeRawBufferPointer, _ width: Int, _ height: Int) -> Void = { _, _, _ in }
+        /// the buffer is only valid during the call. `sequence` counts source frames
+        /// (SYNC markers), so a jump > 1 means frames were lost on the way.
+        var video: (UnsafeRawBufferPointer, _ width: Int, _ height: Int, _ sequence: Int) -> Void = { _, _, _, _ in }
         /// One EP 0x83 transfer of S16LE stereo. Called on the libusb event thread.
         var audio: (UnsafePointer<UInt8>, _ length: Int) -> Void = { _, _ in }
         /// Every 0.5 s on the drain thread.
@@ -186,6 +187,7 @@ final class CaptureEngine: @unchecked Sendable {
         let w = assembler.displayWidth
         let h = assembler.displayHeight
         let videoSink = cb.video
+        let fieldsPerFrame = geo.interlaced ? 2 : 1
 
         while !stopBox.value {
             if ring.takeOverflow() { assembler.resetBroken("ring_overflow") }
@@ -194,7 +196,9 @@ final class CaptureEngine: @unchecked Sendable {
                 if let yuy2 = assembler.pushRaw(raw) {
                     frames += 1
                     lastFrameAt = Date()
-                    yuy2.withUnsafeBytes { videoSink($0, w, h) }
+                    // SYNC = one per field; the frame-ending SYNC is not counted yet.
+                    let seq = fieldsPerFrame == 2 ? assembler.syncHits / 2 : assembler.syncHits
+                    yuy2.withUnsafeBytes { videoSink($0, w, h, seq) }
                 }
             }
             if drained == 0 { ring.wait(timeout: 0.002) }

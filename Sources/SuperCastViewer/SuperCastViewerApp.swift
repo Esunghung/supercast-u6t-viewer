@@ -54,6 +54,9 @@ struct SuperCastViewerApp: App {
         if args.contains("--audio-probe") {
             exit(Int32(AudioProbe.run(args)))
         }
+        if args.contains("--record-test") {
+            exit(Int32(RecordProbe.run(args)))
+        }
     }
 
     var body: some Scene {

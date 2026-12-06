@@ -8,11 +8,9 @@ struct ContentView: View {
         VStack(spacing: 0) {
             ZStack {
                 Color.black
-                if let image = session.frameImage {
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
+                PreviewView(sink: session.preview)
+                    .opacity(showVideo ? 1 : 0)
+                if !showVideo {
                     VStack(spacing: 12) {
                         Text("SuperCast Viewer")
                             .font(.system(size: 34, weight: .semibold, design: .rounded))
@@ -84,6 +82,12 @@ struct ContentView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .background(.bar)
+
+            Divider()
+            recordBar
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(.bar)
         }
         .frame(minWidth: 960, minHeight: 600)
         .onAppear {
@@ -92,9 +96,97 @@ struct ContentView: View {
                 session.start()
             }
         }
+        .onChange(of: session.state) { _, newState in
+            // `--autorecord <codec> [--record-secs N]`: record N s once streaming, then quit
+            // (end-to-end test of the real capture → encoder path).
+            let args = CommandLine.arguments
+            guard newState == .streaming, let i = args.firstIndex(of: "--autorecord"), i + 1 < args.count
+            else { return }
+            let name = args[i + 1].lowercased()
+            if let codec = RecordCodec.allCases.first(where: { $0.rawValue.lowercased().contains(name) }) {
+                session.recordCodec = codec
+            }
+            let secs = args.firstIndex(of: "--record-secs").flatMap { j in
+                j + 1 < args.count ? Double(args[j + 1]) : nil
+            } ?? 5
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {  // let the fps meter settle
+                session.startRecording()
+                DispatchQueue.main.asyncAfter(deadline: .now() + secs) {
+                    session.stopRecording()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { NSApp.terminate(nil) }
+                }
+            }
+        }
         // Quit / window close teardown lives in AppDelegate.applicationShouldTerminate
         // (non-blocking .terminateLater). Closing the last window quits the app.
     }
+
+    private var recordBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                session.toggleRecording()
+            } label: {
+                Label(session.isRecording ? "녹화 중지" : "녹화",
+                      systemImage: session.isRecording ? "stop.circle.fill" : "record.circle")
+            }
+            .keyboardShortcut("r", modifiers: [.command])
+            .buttonStyle(.bordered)
+            .tint(session.isRecording ? .red : nil)
+            .disabled(session.state != .streaming && !session.isRecording)
+            .help("⌘R — Apple Silicon 하드웨어 인코더(VideoToolbox)로 녹화")
+
+            Picker("코덱", selection: $session.recordCodec) {
+                ForEach(RecordCodec.allCases) { codec in
+                    Text(codec.rawValue).tag(codec)
+                }
+            }
+            .pickerStyle(.menu)
+            .frame(maxWidth: 210)
+            .disabled(session.isRecording)
+            .help("ProRes → .mov + PCM (편집용, 용량 큼) · HEVC/H.264 → .mp4 + AAC 256k")
+
+            Button {
+                chooseFolder()
+            } label: {
+                Label(session.recordFolder.lastPathComponent, systemImage: "folder")
+                    .lineLimit(1)
+            }
+            .buttonStyle(.borderless)
+            .disabled(session.isRecording)
+            .help(session.recordFolder.path)
+
+            if session.isRecording {
+                Circle().fill(.red).frame(width: 8, height: 8)
+            }
+            Text(session.recordStatus)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(session.isRecording ? .red : .secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer()
+            if let url = session.lastRecording, !session.isRecording {
+                Button("Finder에서 보기") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = session.recordFolder
+        panel.prompt = "선택"
+        if panel.runModal() == .OK, let url = panel.url {
+            session.recordFolder = url
+        }
+    }
+
+    private var showVideo: Bool { session.hasVideo && session.state == .streaming }
 
     private var placeholderSubtitle: String {
         switch session.state {

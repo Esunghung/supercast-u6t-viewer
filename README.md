@@ -1,6 +1,6 @@
 # SuperCast U6T Viewer (macOS)
 
-**버전 0.1.0-alpha** — 초기 알파 릴리스입니다. 동작은 실제 장치로 확인했지만 테스트 범위가 좁으니 문제는 Issues로 알려주세요.
+**버전 0.2.0-alpha** — 알파 릴리스입니다. 동작은 실제 장치로 확인했지만 테스트 범위가 좁으니 문제는 Issues로 알려주세요.
 
 Skydigital **SuperCast U6T** (USB 3 HDMI 캡처보드, `04B4:00F6`)를 macOS에서 드라이버 설치 없이
 바로 보는 네이티브 뷰어입니다. Swift + SwiftUI + libusb, Apple Silicon 전용.
@@ -44,7 +44,8 @@ swift build -c release
 2. SiI9135 HardwareInit + `SYS_CTRL1=0x05`
 3. DE 1920×1080 확인 후 FPGA `0x13`/`0x14`
 4. 영상 암: `0x10 = 0x84000000` → `0x80000000`
-5. EP `0x81` YUY2 (URB 7680 = 2라인) → SwiftUI 프리뷰
+5. EP `0x81` YUY2 (URB 7680 = 2라인) → `AVSampleBufferDisplayLayer` 프리뷰 (GPU에서 YUV→RGB·색관리·스케일,
+   CPU 변환 없음 — 예전 CPU RGBA 변환 경로는 10초쯤 뒤부터 캡처가 밀려 프레임이 빠졌음)
 6. 오디오: `0x1E = 0x80000780` (MC_START_AUDIO p1:p2 = 패킷 바이트 수, 48 kHz=1920 / 44.1 kHz=1764,
    Windows `AudioPipeThread` 역분석) → EP `0x83` 1920 B/10 ms, **S16LE 스테레오** → AVAudioSourceNode
    (지터 버퍼 50–200 ms). 시작 후 EP 0x83 데이터가 실제로 들어오는지 확인하고 안 들어오면 0x1E 재기동.
@@ -52,6 +53,28 @@ swift build -c release
    AudioMute(0)/SetActiveAudio(1)/ResetFIFO는 드라이버와 동일하게 수행. 단 **AEC(60:B5 bit0)는 끔** —
    켜두면 SiI가 곧바로 자동 mute(68:37=02)되고 I2S 출력이 멈춰 FPGA가 고정된 샘플 하나만 반복함.
    (이전의 68:27=00 설정은 I2S 데이터 라인을 꺼서 HDMI 오디오가 전부 0이었음.)
+
+## 녹화
+
+Apple Silicon 하드웨어 인코더(VideoToolbox / AVAssetWriter)로 녹화합니다. 아래 바의 **녹화**(⌘R)를 누르면
+시작되고, 코덱·저장 폴더(기본 `~/Movies/SuperCast`)를 고를 수 있습니다.
+
+| 코덱 | 파일 | 오디오 | 1080p60 대략 용량 | 용도 |
+|---|---|---|---|---|
+| ProRes 422 HQ | .mov | PCM 16-bit 48 kHz | ≈ 440 Mbps (≈ 200 GB/시간) | 편집·최고 화질 |
+| ProRes 422 | .mov | PCM | ≈ 300 Mbps | 편집 |
+| ProRes 422 LT | .mov | PCM | ≈ 200 Mbps | 편집·용량 절약 |
+| HEVC (H.265) | .mp4 | AAC 256k | ≈ 50 Mbps | 보관·공유 |
+| H.264 (AVC) | .mp4 | AAC 256k | ≈ 75 Mbps | 호환성 |
+
+- 캡처보드의 YUY2 4:2:2 프레임을 RGB 변환 없이 그대로 인코더에 넣고, BT.709(HD)/601(SD) 색 태그를 기록
+- **고정 프레임레이트**: 소스 주파수(60 / 59.94 / 50 …)를 측정해 정확한 유리수로 고정
+- **A/V 싱크**: 영상은 소스 SYNC 마커 번호, 오디오는 샘플 수 기준 — 둘 다 HDMI 소스 클럭을 따르므로
+  Mac 시계와의 오차(수십 ppm)가 있어도 장시간 녹화에서 어긋나지 않음. USB에서 잃은 프레임은 빈 칸으로 남고
+  뒤 타임라인이 밀리지 않음
+- Stop·앱 종료·신호 끊김 시에도 파일을 정상적으로 마무리(finishWriting)한 뒤 USB를 닫음
+- ProRes 전용 엔진이 없는 칩(M1/M2/M3 기본형)은 ProRes를 소프트웨어로 인코딩 — 1080p60은 대개 충분하지만
+  드롭이 보이면 HEVC 사용
 
 ## 종료 처리
 
@@ -67,6 +90,9 @@ swift build -c release
 SC_SII_POKE="68:27=FC,60:B5=09" .build/release/SuperCastViewer --audio-probe   # SiI 레지스터 실험
 .build/release/SuperCastViewer --smoke
 open -n SuperCastViewer.app --args --autostart
+.build/release/SuperCastViewer --record-test [--codec all|hevc|…] [--secs 3] [--fps 59.94]   # 장치 없이 인코더 점검
+.build/release/SuperCastViewer --record-test --inspect FILE.mov                                # 녹화 파일 검사
+.build/release/SuperCastViewer --autostart --autorecord hq --record-secs 10                     # 장치로 자동 녹화 후 종료
 ```
 로그: `/tmp/supercast-viewer-debug.log`, 오디오 덤프: `/tmp/supercast-audio-probe.raw`
 
