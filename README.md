@@ -112,4 +112,8 @@ MIT (`LICENSE`).
 
 ## 서드파티
 
-- [libusb](https://libusb.info) — LGPL-2.1, 앱 번들에 동적 라이브러리로 포함 (`third_party/libusb/COPYING`)
+- [libusb](https://libusb.info) 1.0.30 — LGPL-2.1-or-later. 바이너리 릴리스의 앱 번들에 **수정하지 않은 동적 라이브러리**로
+  포함되며(소스 저장소에는 libusb 코드가 없음), 사용자가 교체할 수 있습니다. 해당 소스
+  `libusb-1.0.30.tar.bz2`는 각 GitHub 릴리스에 함께 첨부되어 있습니다. 자세한 내용: [`third_party/libusb/`](third_party/libusb/README.md)
+
+이 프로젝트 자체 코드의 MIT 라이선스는 libusb에 적용되지 않으며, LGPL은 동적 링크된 MIT 코드의 라이선스를 바꾸지 않습니다.
